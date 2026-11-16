@@ -189,6 +189,19 @@ Android 因此把 App 設為該網域所有網址的預設處理者。只要 App
 - 資料寫在 index.html 的 `bookWordCounts`；洪吟五/六為圖片版且不在搜尋索引，無法計、不顯示
 - 內容有增修（如新經文）時重跑：`python3 tools/count_words.py`，把輸出貼回 `bookWordCounts`
 
+### 搜尋引擎收錄狀況（2026-11-16 實查）
+Google **一頁都沒有收錄**本站。查核方式：Google 搜尋 `site:mind-nature.github.io`，
+結果為「找不到符合搜尋字詞的文件」；搜「法輪大法 閱讀」也只出現官網，沒有本站。
+
+原因：站外從未公開放過連結，爬蟲沒有入口可循，自然爬不到。
+
+- 因此**不需要**加 `noindex` meta 或 `robots.txt`，那是在解決不存在的問題
+- 全站共 1125 個獨立 HTML 頁面（index.html + 53 個書籍 .html + 1071 個章節 .htm），
+  若真要加 noindex 得全部加，只加 index.html 沒有意義
+- ⚠️ 若之後狀況改變要再評估，**先用 `site:` 查實際收錄狀況**再決定，不要只看原始碼有沒有 robots 標籤就下結論
+- ⚠️ `robots.txt` 的 `Disallow: /` 與頁面內的 `noindex` 會互相打架：
+  擋掉爬蟲後，Google 反而讀不到 noindex，可能只收錄一個光禿禿的網址
+
 ### 重要觀念
 - 網站內容（HTML/CSS/JS）改了 push GitHub 就即時生效，App 自動抓最新，不用重打包。
 - 重新打包 AAB 主要是為了封閉測試期間的「版本更新活動」。
