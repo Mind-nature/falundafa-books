@@ -767,7 +767,7 @@ var bookDates = {
 };
 
 // 各書正文字數（漢字＋數字＋英文字母，不含標點、空格、換行；含各講標題）
-// 以 search-index.json 的正文為準統計；洪吟五/六（46,51）不在索引且為圖片版，無法計，不列
+// 以 search-index.json 的正文為準統計；洪吟三～六頁面為圖片，正文取自官網 PDF
 var bookWordCounts = {
   1:149116,2:52426,3:55716,4:83521,5:25101,6:39112,
   7:15861,8:43101,9:34467,10:37770,11:46324,12:34625,
@@ -776,8 +776,8 @@ var bookWordCounts = {
   25:50508,26:2659,27:41307,28:41029,29:36072,30:38788,
   31:29871,32:39630,33:35721,34:32287,35:45411,36:42770,
   37:32571,38:35852,39:7840,40:26877,41:35328,42:44238,
-  43:35907,44:56723,45:10612,47:43504,48:52959,49:41335,
-  50:45756,52:22286
+  43:35907,44:56723,45:10919,46:8478,47:43504,48:52959,49:41335,
+  50:45756,51:5263,52:22286
 };
 
 var xjwDates = {
@@ -2175,7 +2175,7 @@ var SEARCH_PAGE_SIZE = 30;
 function loadSearchIndex() {
   if (searchIndex || searchIndexLoading) return;
   searchIndexLoading = true;
-  fetch('search-index.json?v=6')
+  fetch('search-index.json?v=7')
     .then(function(r) { return r.json(); })
     .then(function(data) {
       searchIndex = data;
@@ -2338,8 +2338,6 @@ async function doSearch(query) {
   for (var bi = 0; bi < books.length; bi++) {
     if (!scopeAll && !scopeSet[bi]) continue;
     var bk = books[bi];
-    // 洪吟五六待補 OCR
-    if ([46, 51].indexOf(bk.id) !== -1) continue;
     if (bk.type === 'single') {
       allFiles.push({ bookIdx: bi, bookName: bk.name, name: bk.name, file: bk.file, chIdx: 0 });
     } else if (bk.chapters) {

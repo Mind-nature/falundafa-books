@@ -186,8 +186,14 @@ Android 因此把 App 設為該網域所有網址的預設處理者。只要 App
 
 ### 字數統計（首頁書名下顯示「N 字」）
 - 首頁每本書顯示正文字數（漢字＋數字＋英文字母，不含標點空格；各講標題算入）
-- 資料寫在 index.html 的 `bookWordCounts`；洪吟五/六為圖片版且不在搜尋索引，無法計、不顯示
+- 資料寫在 index.html 的 `bookWordCounts`
 - 內容有增修（如新經文）時重跑：`python3 tools/count_words.py`，把輸出貼回 `bookWordCounts`
+
+### 洪吟三～六的搜尋文字來源（2026-12-31 更新，不再用 OCR）
+- 這四本的頁面是圖片，搜尋文字改取自**官網 PDF 的文字層**
+  （`big5.falundafa.org/chibig5/pdf/`：`hongyin3-zhengti`、`hongyin4-pdf`、`hongyin5-pdf`、`hongyin6-pdf`.zip）
+- 索引格式：第一行標題、其後正文；跨頁的詩每頁重複標題（搜尋時會自動合併）；不含日期與頁碼
+- 官網經書檢索 https://search.falundafa.org/searchjw/big5hkscs/ 可人工核對，但會擋程式查詢，不要用腳本抓
 
 ### 搜尋引擎收錄狀況（2026-11-16 實查）
 Google **一頁都沒有收錄**本站。查核方式：Google 搜尋 `site:mind-nature.github.io`，
