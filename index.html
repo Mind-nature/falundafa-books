@@ -864,6 +864,7 @@ function clearAllProgress() {
     localStorage.removeItem('book_' + b.id + '_completed');
   });
   savedScrollReader = {};
+  savedReaderSize = {};
   savedScrollChapters = {};
   persistScroll();
   renderBooks();
@@ -1211,14 +1212,20 @@ function restoreReaderScroll() {
     return;
   }
   var key = currentBookIdx + '_' + currentChapterIdx;
-  var pos = savedScrollReader[key] || 0;
+  var saved = savedScrollReader[key] || 0, was = savedReaderSize[key];
+  // 上次讀完後改過字級、或手機轉了方向：同一段文字已經不在原來的高度，照頁面變長變短的比例換算
+  var resized = saved > 0 && was && (was[0] !== document.documentElement.clientWidth || was[1] !== fontSize);
   // 如果記錄的位置太小（小於導覽列高度），會被 sticky navbar 遮住，直接歸零
   var navH = (document.querySelector('.navbar') || {offsetHeight: 56}).offsetHeight || 56;
-  if (pos > 0 && pos < navH + 20) pos = 0;
-  returnTo(pos);
-  // 圖片還沒載好，頁面不夠長、捲不到那裡（如手機橫放看洪吟）：圖片載好再捲
-  setTimeout(function() {
-    if (window.scrollY < pos - 1) repeatWhileImagesLoad(function() { window.scrollTo(0, pos); });
+  if (saved > 0 && saved < navH + 20) saved = 0;
+  function place() { return resized ? Math.round(saved * readerHeight() / was[2]) : saved; }
+  var seq = loadSeq;
+  if (!resized) returnTo(saved);
+  setTimeout(function() { // 這時書頁才顯示出來，量得到高度
+    if (seq !== loadSeq) return;
+    if (resized) returnTo(place());
+    // 圖片還沒載好，頁面不夠長、捲不到那裡（如手機橫放看洪吟）：圖片載好再捲
+    if (resized || window.scrollY < saved - 1) repeatWhileImagesLoad(function() { window.scrollTo(0, place()); });
   }, 0);
 }
 
@@ -1475,6 +1482,7 @@ function goToPage(val) {
 var savedScrollBooks = parseInt(localStorage.getItem('ss_books') || '0', 10);
 var savedScrollChapters = {};  // key: bookIdx → scrollY
 var savedScrollReader = {}; // key: "bookIdx_chapterIdx" → scrollY
+var savedReaderSize = {}; // 同上的 key → [畫面寬度, 字級, 頁面高度]，記位置當時的
 
 // 從 localStorage 恢復所有滾動位置
 try {
@@ -1484,6 +1492,7 @@ try {
 try {
   var _ssr = JSON.parse(localStorage.getItem('ss_reader') || '{}');
   savedScrollReader = _ssr;
+  savedReaderSize = JSON.parse(localStorage.getItem('ss_reader_size') || '{}');
 } catch(e) {}
 
 // 首頁現在列的是搜尋結果，不是書單
@@ -1496,6 +1505,7 @@ function persistScroll() {
   localStorage.setItem('ss_books', showingResults() ? '0' : savedScrollBooks.toString());
   localStorage.setItem('ss_chapters', JSON.stringify(savedScrollChapters));
   localStorage.setItem('ss_reader', JSON.stringify(savedScrollReader));
+  localStorage.setItem('ss_reader_size', JSON.stringify(savedReaderSize));
 }
 
 // 取消尚未觸發的 scroll throttle（避免轉頁時誤存）
@@ -1513,7 +1523,11 @@ function saveScroll() {
     savedScrollChapters[currentBookIdx] = y;
   } else if (currentView === 'reader') {
     // 書頁還沒載入時的位置不算數，存了會蓋掉上次讀到的位置
-    if (!document.querySelector('#readerContent > .loading')) savedScrollReader[currentBookIdx + '_' + currentChapterIdx] = y;
+    if (!document.querySelector('#readerContent > .loading')) {
+      var key = currentBookIdx + '_' + currentChapterIdx;
+      savedScrollReader[key] = y;
+      savedReaderSize[key] = [document.documentElement.clientWidth, fontSize, readerHeight()];
+    }
   }
   persistScroll();
 }
@@ -1635,18 +1649,21 @@ window.addEventListener('beforeunload', function() {
 });
 // pagehide 比 beforeunload 在手機上更可靠
 window.addEventListener('pagehide', function() {
+  if (currentView === 'reader') saveScroll(); // 剛捲動完就重新整理，也要記到最後的位置
   saveNavState();
   history.scrollRestoration = 'auto'; // 重新整理或離開再回來時，仍由瀏覽器幫忙回到原位
 });
 // 滾動時即時儲存（throttled，200ms 一次）
 var _scrollSaveTimer = null;
-window.addEventListener('scroll', function() {
+function saveScrollSoon() {
   if (_scrollSaveTimer) return;
   _scrollSaveTimer = setTimeout(function() {
     saveScroll();
     saveNavState();
   }, 200);
-}, { passive: true });
+}
+window.addEventListener('scroll', saveScrollSoon, { passive: true });
+window.addEventListener('resize', saveScrollSoon); // 手機轉方向後，位置要配新的寬度一起記
 
 // 回到頂部按鈕（閱讀頁往下滑才出現）
 function scrollToTop() {
@@ -1818,6 +1835,7 @@ function changeFontSize(delta) {
     persistScroll();
   }
   localStorage.setItem('fontSize', fontSize);
+  if (currentView === 'reader') saveScroll(); // 位置要配新的字級一起記
   if (delta > 0 && fontSize === 34 && prev === 34) showToast('目前是最大字型，如需再放大可以用網頁的縮放功能');
   if (delta < 0 && fontSize === 14 && prev === 14) showToast('目前是最小字型，如需再縮小可以用網頁的縮放功能');
 }
@@ -3138,7 +3156,7 @@ function getBackupData() {
   for (var i = 0; i < localStorage.length; i++) {
     var key = localStorage.key(i);
     if (key.startsWith('book_') || key === 'fontSize' || key === 'darkMode' ||
-        key === 'ss_books' || key === 'ss_chapters' || key === 'ss_reader' ||
+        key === 'ss_books' || key === 'ss_chapters' || key === 'ss_reader' || key === 'ss_reader_size' ||
         key === 'navState' || key === 'bookmarks') {
       data[key] = localStorage.getItem(key);
     }
@@ -3149,6 +3167,7 @@ function getBackupData() {
 
 function restoreBackupData(data) {
   var count = 0;
+  localStorage.removeItem('ss_reader_size'); // 以前的備份沒有這一項，不能拿這台手機的來配備份裡的位置
   for (var key in data) {
     if (key === '_exportTime') continue;
     localStorage.setItem(key, data[key]);
@@ -3296,7 +3315,8 @@ function importFromGoogleDrive() {
       savedScrollBooks = booksPos;
       savedScrollChapters[bookIdx] = contentsPos;
       persistScroll();
-      history.scrollRestoration = 'auto'; // 重新整理時仍讓瀏覽器幫忙回到原位（圖片頁要等圖片載入，頁面才夠長）
+      // 書頁由 restoreReaderScroll 自己捲回原位；瀏覽器記的可能是「載入中」時的頂部，會蓋掉讀到的位置。目錄仍讓瀏覽器幫忙
+      history.scrollRestoration = currentView === 'reader' ? 'manual' : 'auto';
     }
   } else {
     restoreNavState();
