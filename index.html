@@ -1527,6 +1527,7 @@ function saveScroll() {
       var key = currentBookIdx + '_' + currentChapterIdx;
       savedScrollReader[key] = y;
       savedReaderSize[key] = [document.documentElement.clientWidth, fontSize, readerHeight()];
+      topText = findTopText();
     }
   }
   persistScroll();
@@ -1663,7 +1664,50 @@ function saveScrollSoon() {
   }, 200);
 }
 window.addEventListener('scroll', saveScrollSoon, { passive: true });
-window.addEventListener('resize', saveScrollSoon); // 手機轉方向後，位置要配新的寬度一起記
+
+// 畫面最上面（導覽列下面）的那個字：在哪個文字節點的第幾個字、離導覽列多遠。沒有字（圖片頁）就是 null
+var topText = null;
+function navBottom() {
+  return document.querySelector('.navbar').getBoundingClientRect().bottom;
+}
+function charRect(node, offset) {
+  var range = document.createRange();
+  range.setStart(node, offset);
+  range.setEnd(node, offset + 1);
+  return range.getBoundingClientRect();
+}
+function findTopText() {
+  if (!document.caretRangeFromPoint) return null; // 沒有這功能的瀏覽器，改用比例換算
+  var reader = document.getElementById('readerContent'), top = navBottom();
+  for (var y = top + 4; y < top + 200; y += 12) {
+    var at = document.caretRangeFromPoint(reader.getBoundingClientRect().left + 24, y);
+    if (!at || at.startContainer.nodeType !== 3 || !reader.contains(at.startContainer)) continue;
+    if (at.startOffset >= at.startContainer.length) continue;
+    var rect = charRect(at.startContainer, at.startOffset);
+    if (rect.height > 0) return { node: at.startContainer, offset: at.startOffset, gap: rect.top - top, seq: loadSeq };
+  }
+  return null;
+}
+
+// 看書時手機轉方向：每行的字數變了，頁面變長變短，捲回原本讀的那個字，才不會跑掉、也不會被當成「已讀到底」
+window.addEventListener('resize', function() {
+  var key = currentBookIdx + '_' + currentChapterIdx, y = savedScrollReader[key], was = savedReaderSize[key], seq = loadSeq;
+  if (currentView === 'reader' && y >= 100 && was && was[0] !== document.documentElement.clientWidth
+      && !document.querySelector('#readerContent > .loading')) {
+    var text = topText && topText.seq === seq ? topText : null;
+    var place = function() {
+      if (seq !== loadSeq) return;
+      if (text && text.node.isConnected && text.offset < text.node.length) {
+        window.scrollBy(0, charRect(text.node, text.offset).top - navBottom() - text.gap);
+      } else {
+        window.scrollTo(0, Math.round(y * readerHeight() / was[2]));
+      }
+    };
+    place();
+    setTimeout(place, 150); // 有些手機轉完才自己再捲一次
+  }
+  saveScrollSoon(); // 位置要配新的寬度一起記
+});
 
 // 回到頂部按鈕（閱讀頁往下滑才出現）
 function scrollToTop() {
