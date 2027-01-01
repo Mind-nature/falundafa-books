@@ -282,7 +282,6 @@
     cursor: pointer; box-shadow: 0 1px 3px rgba(0,0,0,0.06);
   }
   .search-result:active { background: #e8f0fe; }
-  .search-result .sr-book { font-size: 12px; color: #fff; font-weight: 700; background: #0a2e4a; padding: 1px 6px; border-radius: 4px; }
   .search-result .sr-chapter { font-size: 12px; color: #888; margin-left: 0; }
   .search-result .sr-snippet { font-size: 14px; color: #333; margin-top: 4px; line-height: 1.6; }
   .search-result .sr-snippet mark { background: #fff3cd; color: #333; padding: 0 1px; border-radius: 2px; }
@@ -769,15 +768,15 @@ var bookDates = {
 // 各書正文字數（漢字＋數字＋英文字母，不含標點、空格、換行；含各講標題）
 // 以 search-index.json 的正文為準統計；洪吟三～六頁面為圖片，正文取自官網 PDF
 var bookWordCounts = {
-  1:149116,2:52426,3:55716,4:83521,5:25101,6:39112,
-  7:15861,8:43101,9:34467,10:37770,11:46324,12:34625,
-  13:30865,14:45898,15:2148,16:46231,17:36977,18:38705,
-  19:33683,20:33300,21:24609,22:22069,23:24348,24:26037,
-  25:50508,26:2669,27:41307,28:41029,29:36072,30:38788,
-  31:29871,32:39630,33:35721,34:32287,35:45411,36:42770,
-  37:32571,38:35852,39:7840,40:26877,41:35328,42:44238,
+  1:149116,2:52426,3:55716,4:83521,5:25101,6:39106,
+  7:15861,8:43101,9:34467,10:37762,11:46318,12:34616,
+  13:30858,14:45892,15:2148,16:46223,17:36969,18:38697,
+  19:33676,20:33293,21:24601,22:22069,23:24348,24:26031,
+  25:50498,26:2669,27:41278,28:41029,29:36072,30:38788,
+  31:29871,32:39630,33:35721,34:32287,35:45398,36:42770,
+  37:32559,38:35844,39:7840,40:26877,41:35328,42:44238,
   43:35907,44:56723,45:10919,46:8478,47:43504,48:52959,49:41335,
-  50:45756,51:5263,52:22286
+  50:45756,51:5263,52:20584
 };
 
 var xjwDates = {
@@ -1155,7 +1154,7 @@ function preloadAdjacentChapters(book, idx) {
       preloadImagesFromHTML(contentCache[file]);
       return;
     }
-    fetch(file).then(function(r) { return r.text(); }).then(function(html) {
+    fetch(file).then(readPageText).then(function(html) {
       var cleaned = extractContent(html, file);
       contentCache[file] = cleaned;
       preloadImagesFromHTML(cleaned);
@@ -1228,9 +1227,20 @@ function checkShortPageComplete() {
   }
 }
 
+// 伺服器回傳的錯誤頁不能當成書頁內容
+function readPageText(response) {
+  if (!response.ok) throw new Error('HTTP ' + response.status);
+  return response.text();
+}
+
+var loadSeq = 0; // 每開一頁或離開一頁就加 1，晚到的舊內容對不上就不顯示
+
 function loadContent(filePath) {
+  var seq = ++loadSeq;
   const reader = document.getElementById('readerContent');
   const iframe = document.getElementById('readerFrame');
+  var oldBar = document.querySelector('.search-bar-float');
+  if (oldBar) oldBar.remove(); // 換頁後，上一頁的搜尋列就不適用了
 
   if (isFileProtocol) {
     // file:// 模式：直接用 iframe 顯示（字型/黑暗模式不適用於 iframe 內容）
@@ -1246,28 +1256,38 @@ function loadContent(filePath) {
   iframe.style.display = 'none';
   reader.style.display = '';
 
-  if (contentCache[filePath]) {
-    reader.innerHTML = contentCache[filePath];
+  // 要跳去的位置（搜尋結果、書籤、小標題）只屬於這一頁；這一頁沒顯示出來就跟著作廢
+  var searchTarget = pendingSearchHighlight, bookmarkTarget = pendingBookmarkScroll, anchorTarget = pendingAnchor;
+  pendingSearchHighlight = pendingBookmarkScroll = pendingAnchor = null;
+
+  function show(content) {
+    reader.innerHTML = content;
     equalizeTableImageHeights();
+    pendingSearchHighlight = searchTarget;
+    pendingBookmarkScroll = bookmarkTarget;
+    pendingAnchor = anchorTarget;
     if (pendingSearchHighlight) { highlightAndScrollToSearch(); } else { restoreReaderScroll(); }
-    setTimeout(checkShortPageComplete, 300);
+    setTimeout(function() { if (seq === loadSeq) checkShortPageComplete(); }, 300);
+  }
+
+  if (contentCache[filePath]) {
+    show(contentCache[filePath]);
     return;
   }
 
   reader.innerHTML = '<div class="loading"><div class="loading-spinner"><img src="icon-192.png" alt=""></div><br>載入中...</div>';
 
   fetch(filePath)
-    .then(function(r) { return r.text(); })
+    .then(readPageText)
     .then(function(html) {
       var cleaned = extractContent(html, filePath);
       contentCache[filePath] = cleaned;
-      reader.innerHTML = cleaned;
-      equalizeTableImageHeights();
-      if (pendingSearchHighlight) { highlightAndScrollToSearch(); } else { restoreReaderScroll(); }
+      if (seq !== loadSeq) return;
+      show(cleaned);
       preloadImagesFromHTML(cleaned);
-      setTimeout(checkShortPageComplete, 300);
     })
     .catch(function() {
+      if (seq !== loadSeq) return;
       reader.innerHTML = '<div class="loading">載入失敗: ' + filePath + '</div>';
       window.scrollTo(0, 0);
     });
@@ -1518,7 +1538,10 @@ function restoreNavState() {
       document.getElementById('searchInput').value = state.searchQuery;
       onSearchInput();
       if (state.scrollY) {
-        setTimeout(function() { window.scrollTo(0, state.scrollY); }, 500);
+        setTimeout(async function() {
+          await loadSearchIndex(); // 搜尋資料載入後清單才會出現
+          if (currentView === 'books' && document.getElementById('searchInput').value.trim() === state.searchQuery) window.scrollTo(0, state.scrollY);
+        }, 500);
       }
       return;
     }
@@ -1537,6 +1560,7 @@ window.addEventListener('beforeunload', function() {
 // pagehide 比 beforeunload 在手機上更可靠
 window.addEventListener('pagehide', function() {
   saveNavState();
+  history.scrollRestoration = 'auto'; // 重新整理或離開再回來時，仍由瀏覽器幫忙回到原位
 });
 // 滾動時即時儲存（throttled，200ms 一次）
 var _scrollSaveTimer = null;
@@ -1599,6 +1623,7 @@ function updateUrl() {
 }
 
 function goBack() {
+  loadSeq++;
   cancelScrollSave();
   document.getElementById('pageNav').classList.remove('show');
   clearSearchHighlights();
@@ -1609,7 +1634,7 @@ function goBack() {
     persistScroll();
 
     // 從搜尋結果進入的，返回搜尋頁面
-    if (cameFromSearch && searchAllResults.length > 0) {
+    if (cameFromSearch) {
       cameFromSearch = false;
       document.getElementById('navTitle').textContent = '法輪大法書籍';
       document.getElementById('backBtn').classList.remove('show');
@@ -1619,8 +1644,12 @@ function goBack() {
       document.getElementById('searchResults').style.display = 'block';
       document.getElementById('bookList').style.display = 'none';
       document.querySelector('#pageBooks > div:last-child').style.display = 'none';
-      showSearchResultsPage();
-      window.scrollTo(0, 0);
+      if (searchAllResults.length > 0) showSearchResultsPage();
+      setTimeout(function() {
+        window.scrollTo(0, savedScrollResults);
+        // 閱讀頁跳到搜尋位置的捲動動畫可能還沒停，會把清單帶走，下一個畫面再定位一次
+        requestAnimationFrame(function() { window.scrollTo(0, savedScrollResults); });
+      }, 0);
       return;
     }
 
@@ -2162,28 +2191,28 @@ function toggleDark() {
 // ============================================================
 // 經文檢索
 // ============================================================
-var textCache = {};
 var searchTimer = null;
 var hongYinBooks = [15, 26, 39, 45, 46, 51];
 var searchIndex = null;       // pre-built index (file -> text)
-var searchIndexLoading = false;
+var searchIndexLoading = null; // 下載中的 Promise
 var searchAllResults = [];    // all results for current search
+var searchHitLimit = false;   // 這次搜尋有沒有碰到單章筆數上限
 var searchCurrentPage = 0;
-var SEARCH_PAGE_SIZE = 30;
 
-// Load pre-built search index
+// Load pre-built search index（失敗或超過三分鐘就放棄，下次搜尋會重新下載；手機降速時約需兩分半）
 function loadSearchIndex() {
-  if (searchIndex || searchIndexLoading) return;
-  searchIndexLoading = true;
-  fetch('search-index.json?v=8')
-    .then(function(r) { return r.json(); })
-    .then(function(data) {
-      searchIndex = data;
-      // also populate textCache for consistency
-      for (var key in data) { textCache[key] = data[key]; }
-      searchIndexLoading = false;
-    })
-    .catch(function() { searchIndexLoading = false; });
+  if (!searchIndexLoading) {
+    searchIndexLoading = Promise.race([
+      fetch('search-index.json?v=9')
+        .then(function(r) {
+          if (!r.ok) throw new Error('HTTP ' + r.status);
+          return r.json();
+        })
+        .then(function(data) { searchIndex = data; }),
+      new Promise(function(resolve, reject) { setTimeout(reject, 180000); })
+    ]).catch(function() { searchIndexLoading = null; });
+  }
+  return searchIndexLoading;
 }
 
 // Start loading index as soon as page loads
@@ -2289,10 +2318,13 @@ document.addEventListener('click', function(e) {
   var filterBtn = document.getElementById('scopeFilterBtn');
   if (dropdown && !dropdown.contains(e.target) && e.target !== filterBtn) {
     document.getElementById('scopePanel').style.display = 'none';
+    var overlay = document.getElementById('scopeOverlay');
+    if (overlay) overlay.style.display = 'none';
   }
 });
 
 function clearSearch() {
+  clearTimeout(searchTimer);
   document.getElementById('searchInput').value = '';
   document.getElementById('searchClear').style.display = 'none';
   document.getElementById('scopeFilterBtn').style.right = '8px';
@@ -2320,9 +2352,20 @@ async function doSearch(query) {
   bookListEl.style.display = 'none';
   document.getElementById('clearProgressBtn').style.display = 'none';
   footerEl.style.display = 'none';
-  resultsEl.innerHTML = '<div class="search-status">搜尋中...</div>';
+
+  if (!searchIndex) {
+    resultsEl.innerHTML = '<div class="search-status">搜尋資料載入中，請稍候...</div>';
+    await loadSearchIndex();
+    if (document.getElementById('searchInput').value.trim() !== query) return; // 等待時改了字或清掉了
+    if (!searchIndex) {
+      resultsEl.innerHTML = '<div class="search-status">搜尋資料載入失敗，請確認網路後 ' +
+        '<button onclick="onSearchInput()" style="padding:4px 12px; font-size:12px; color:#0a2e4a; background:#f0f4f8; border:1px solid #c5d3e0; border-radius:8px; cursor:pointer;">再試一次</button></div>';
+      return;
+    }
+  }
 
   searchAllResults = [];
+  searchHitLimit = false;
   searchCurrentPage = 0;
 
   // Build file list
@@ -2345,7 +2388,7 @@ async function doSearch(query) {
       for (var ci = 0; ci < bk.chapters.length; ci++) {
         var ch = bk.chapters[ci];
         var chName = ch.name;
-        if (isHY && searchIndex && searchIndex[ch.file]) {
+        if (isHY && searchIndex[ch.file]) {
           chName = searchIndex[ch.file].split('\n')[0] || ch.name;
           // 洪吟系列：合併同名跨頁詩（跳過後續同名頁）
           if (ci > 0) {
@@ -2375,43 +2418,28 @@ async function doSearch(query) {
     }
   }
 
-  var totalFiles = allFiles.length;
-
-  // If index is loaded, search instantly
-  if (searchIndex) {
+  // 先找彼此相近的；一筆都沒有才放寬距離（整段貼上、或同一段裡離得比較遠的詞）
+  var windows = [SEARCH_TERM_WINDOW, Math.max(SEARCH_TERM_WINDOW_WIDE, query.length)];
+  for (var w = 0; w < windows.length && searchAllResults.length === 0; w++) {
     for (var i = 0; i < allFiles.length; i++) {
       var f = allFiles[i];
-      var text = f.mergedText || searchIndex[f.file] || '';
-      findAllMatches(text, query, f, searchAllResults);
-    }
-  } else {
-    // Fallback: parallel fetch in batches of 10
-    var BATCH = 10;
-    var processed = 0;
-    for (var start = 0; start < allFiles.length; start += BATCH) {
-      if (document.getElementById('searchInput').value.trim() !== query) return;
-      var batch = allFiles.slice(start, start + BATCH);
-      var texts = await Promise.all(batch.map(function(f) { return getTextContent(f.file); }));
-      for (var j = 0; j < batch.length; j++) {
-        findAllMatches(texts[j], query, batch[j], searchAllResults);
-      }
-      processed += batch.length;
-      resultsEl.innerHTML = '<div class="search-status">搜尋中... (' + processed + '/' + totalFiles + ')</div>' +
-        renderSearchResultsPage(searchAllResults, 0);
+      findAllMatches(f.mergedText || searchIndex[f.file] || '', query, f, searchAllResults, windows[w]);
     }
   }
 
   if (searchAllResults.length === 0) {
-    resultsEl.innerHTML = '<div class="search-status">找不到「' + query + '」的結果</div>';
+    resultsEl.innerHTML = '<div class="search-status">找不到「' + escapeHtml(query) + '」的結果</div>';
   } else {
     searchCurrentPage = 0;
     showSearchResultsPage();
   }
 }
 
+// 打的字要和書裡一模一樣才找得到，不做寫法轉換（打「什麼」不會找到「甚麼」，打「修練」不會找到「修煉」；例外見 termsRegExp）
 // 空格（含全形空格）切詞：多詞 = 全部都要出現（AND）
 function parseSearchTerms(query) {
-  var terms = query.split(/[\s　]+/).filter(function(t) { return t.length > 0; });
+  var terms = query.replace(/[\u200B-\u200F\u202A-\u202E\u2060]/g, '') // 從別處複製文字時夾帶的隱形字元
+    .split(/[\s　]+/).filter(function(t) { return t.length > 0; });
   return terms.filter(function(t, i) { return terms.indexOf(t) === i; }); // 去重
 }
 
@@ -2419,24 +2447,35 @@ function escapeRegExp(s) {
   return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-// 把文字中所有詞加上 <mark>（依詞長排序避免短詞拆掉長詞）
-function markTermsHtml(text, terms) {
+// 比對用的式子（依詞長排序避免短詞拆掉長詞）
+// 使用者指定的例外只有兩個，打哪一種都兩種一起找：「真善忍」和「真、善、忍」、半形「DC」和全形「ＤＣ」（華盛頓ＤＣ）
+function termsRegExp(terms) {
   var sorted = terms.slice().sort(function(a, b) { return b.length - a.length; });
-  var re = new RegExp(sorted.map(escapeRegExp).join('|'), 'g');
-  return text.replace(re, function(m) { return '<mark>' + m + '</mark>'; });
+  return new RegExp(sorted.map(function(t) {
+    return escapeRegExp(t).replace(/真善忍|真、善、忍/g, '(?:真善忍|真、善、忍)').replace(/DC|ＤＣ/g, '(?:DC|ＤＣ)');
+  }).join('|'), 'g');
 }
 
-var SEARCH_MAX_PER_FILE = 50;   // 單章結果上限（避免單字搜尋撐爆畫面）
-var SEARCH_TERM_WINDOW = 150;   // 多詞需彼此相距 150 字以內（近似同一段落）
+// 把文字中所有詞加上 <mark>
+function markTermsHtml(text, terms) {
+  return text.replace(termsRegExp(terms), function(m) { return '<mark>' + m + '</mark>'; });
+}
 
-function findAllMatches(text, query, fileInfo, results) {
+var SEARCH_MAX_PER_FILE = 50;   // 含單一個字的搜尋，單章結果上限（避免撐爆畫面）
+var SEARCH_TERM_WINDOW = 150;   // 多詞需彼此相距 150 字以內（近似同一段落）
+var SEARCH_TERM_WINDOW_WIDE = 500; // 150 字內一筆都沒有時，放寬到這個距離
+
+function findAllMatches(text, query, fileInfo, results, termWindow) {
   var terms = parseSearchTerms(query);
   if (terms.length === 0) return;
+  var cap = terms.some(function(t) { return t.length === 1; }) ? SEARCH_MAX_PER_FILE : Infinity;
+  var res = terms.map(function(t) { return termsRegExp([t]); });
+  var m;
   // 洪吟系列：顯示詩詞全文（一首詩只出一筆結果）
   var hongyin = [15, 26, 39, 45, 46, 51];
   var bk = books[fileInfo.bookIdx];
   if (bk && hongyin.indexOf(bk.id) !== -1) {
-    var allIn = terms.every(function(t) { return text.indexOf(t) !== -1; });
+    var allIn = res.every(function(re) { return text.search(re) !== -1; });
     if (!allIn) return;
     var fullHtml = markTermsHtml(text, terms).replace(/\n/g, '<br>');
     results.push({
@@ -2446,62 +2485,51 @@ function findAllMatches(text, query, fileInfo, results) {
     });
     return;
   }
-  // 單詞搜尋：維持原有行為（每次出現各出一筆結果），僅單一「字」加上限防爆量
+  // 單詞搜尋：每次出現各出一筆結果
   if (terms.length === 1) {
-    var q1 = terms[0];
-    var cap1 = q1.length === 1 ? SEARCH_MAX_PER_FILE : Infinity;
-    var n1 = 0, sp = 0;
-    while (n1 < cap1) {
-      var i1 = text.indexOf(q1, sp);
-      if (i1 === -1) break;
+    var n1 = 0;
+    while ((m = res[0].exec(text)) !== null) {
+      if (n1 === cap) { searchHitLimit = true; break; }
+      var i1 = m.index, end1 = i1 + m[0].length;
       var s1 = Math.max(0, i1 - 30);
-      var e1 = Math.min(text.length, i1 + q1.length + 30);
+      var e1 = Math.min(text.length, end1 + 30);
       var snip1 = (s1 > 0 ? '...' : '') +
         text.substring(s1, i1) +
-        '<mark>' + text.substring(i1, i1 + q1.length) + '</mark>' +
-        text.substring(i1 + q1.length, e1) +
+        '<mark>' + m[0] + '</mark>' +
+        text.substring(end1, e1) +
         (e1 < text.length ? '...' : '');
       results.push({
         bookIdx: fileInfo.bookIdx, bookName: fileInfo.bookName,
         chName: fileInfo.name, chIdx: fileInfo.chIdx, snippet: snip1,
-        occIdx: n1, anchor: q1
+        occIdx: n1, anchor: terms[0]
       });
       n1++;
-      sp = i1 + q1.length;
     }
     return;
   }
   // 每個詞在本章都要出現，否則直接跳過
-  var counts = terms.map(function(t) {
-    var c = 0, p = 0;
-    while ((p = text.indexOf(t, p)) !== -1) { c++; p += t.length; }
-    return c;
-  });
+  var counts = res.map(function(re) { return (text.match(re) || []).length; });
   if (counts.some(function(c) { return c === 0; })) return;
   // 錨點詞 = 出現次數最少的詞
-  var anchor = terms[counts.indexOf(Math.min.apply(null, counts))];
+  var a = counts.indexOf(Math.min.apply(null, counts));
   var added = 0, anchorOcc = -1, lastEnd = -1;
-  var startPos = 0;
-  while (added < SEARCH_MAX_PER_FILE) {
-    var idx = text.indexOf(anchor, startPos);
-    if (idx === -1) break;
+  while ((m = res[a].exec(text)) !== null) {
     anchorOcc++;
-    startPos = idx + anchor.length;
-    if (idx < lastEnd) continue; // 已包含在前一筆結果的範圍內
-    // 檢查其他詞是否出現在錨點附近（±SEARCH_TERM_WINDOW）
-    var lo = Math.max(0, idx - SEARCH_TERM_WINDOW);
-    var hi = Math.min(text.length, idx + anchor.length + SEARCH_TERM_WINDOW);
-    var win = text.substring(lo, hi);
-    var spanLo = idx, spanHi = idx + anchor.length, ok = true;
+    if (m.index < lastEnd) continue; // 已包含在前一筆結果的範圍內
+    // 檢查其他詞是否出現在錨點附近（±termWindow）
+    var lo = Math.max(0, m.index - termWindow);
+    var spanLo = m.index, spanHi = m.index + m[0].length, ok = true;
+    var win = text.substring(lo, spanHi + termWindow);
     for (var t = 0; t < terms.length; t++) {
-      if (terms[t] === anchor) continue;
-      var rel = win.indexOf(terms[t]);
-      if (rel === -1) { ok = false; break; }
-      var abs = lo + rel;
-      spanLo = Math.min(spanLo, abs);
-      spanHi = Math.max(spanHi, abs + terms[t].length);
+      if (t === a) continue;
+      res[t].lastIndex = 0;
+      var near = res[t].exec(win);
+      if (!near) { ok = false; break; }
+      spanLo = Math.min(spanLo, lo + near.index);
+      spanHi = Math.max(spanHi, lo + near.index + near[0].length);
     }
     if (!ok) continue;
+    if (added === cap) { searchHitLimit = true; break; }
     var snippetStart = Math.max(0, spanLo - 30);
     var snippetEnd = Math.min(text.length, spanHi + 30);
     var snippet = (snippetStart > 0 ? '...' : '') +
@@ -2510,7 +2538,7 @@ function findAllMatches(text, query, fileInfo, results) {
     results.push({
       bookIdx: fileInfo.bookIdx, bookName: fileInfo.bookName,
       chName: fileInfo.name, chIdx: fileInfo.chIdx, snippet: snippet,
-      occIdx: anchorOcc, anchor: anchor
+      occIdx: anchorOcc, anchor: terms[a]
     });
     added++;
     lastEnd = snippetEnd;
@@ -2555,9 +2583,11 @@ function showSearchResultsPage() {
   var allCollapsed = groups.length > 0 && groups.every(function(grp) {
     return window._collapsedBooks[grp.bookIdx];
   });
-  var html = '<div class="search-status" style="position:relative;">' +
-    '共找到 ' + total + ' 個結果（' + groups.length + ' 本書）' +
-    '<button onclick="toggleAllSearchGroups()" style="position:absolute; right:12px; top:50%; transform:translateY(-50%); padding:4px 12px; font-size:12px; color:#0a2e4a; background:#f0f4f8; border:1px solid #c5d3e0; border-radius:8px; cursor:pointer;">' +
+  // 左右兩欄等寬，文字才會置中；手機太窄時只縮左欄，按鈕就不會蓋到字
+  var html = '<div class="search-status" style="display:grid; grid-template-columns:minmax(0,1fr) auto minmax(max-content,1fr); align-items:center; padding:20px 12px;">' +
+    '<div style="grid-column:2;">共找到 ' + total + ' 個結果（' + groups.length + ' 本書）' +
+    (searchHitLimit ? '<div style="font-size:12px;">搜尋單一個字時，每篇最多列出 ' + SEARCH_MAX_PER_FILE + ' 筆</div>' : '') + '</div>' +
+    '<button onclick="toggleAllSearchGroups()" style="justify-self:end; margin-left:8px; padding:4px 12px; font-size:12px; color:#0a2e4a; background:#f0f4f8; border:1px solid #c5d3e0; border-radius:8px; cursor:pointer;">' +
     (allCollapsed ? '全部展開' : '全部收合') + '</button></div>';
 
   for (var g = 0; g < pageGroups.length; g++) {
@@ -2586,7 +2616,7 @@ function showSearchResultsPage() {
       var chLabel = r.chName + ' ' + (occIdx + 1) + '/' + occTotal;
       var jumpOcc = (typeof r.occIdx === 'number') ? r.occIdx : occIdx;
       var anchorArg = encodeURIComponent(r.anchor || searchQuery);
-      html += '<div class="search-result" onclick="openSearchResult(' + r.bookIdx + ',' + r.chIdx + ',\'' + encodeURIComponent(searchQuery) + '\',' + jumpOcc + ',' + occTotal + ',\'' + anchorArg + '\')">' +
+      html += '<div class="search-result" onclick="openSearchResult(' + r.bookIdx + ',' + r.chIdx + ',\'' + encodeURIComponent(searchQuery) + '\',' + jumpOcc + ',\'' + anchorArg + '\')">' +
         '<span class="sr-chapter">' + chLabel + '</span>' +
         '<div class="sr-snippet">' + r.snippet + '</div>' +
       '</div>';
@@ -2632,19 +2662,6 @@ function toggleAllSearchGroups() {
   showSearchResultsPage();
 }
 
-function renderSearchResultsPage(results, page) {
-  var start = page * SEARCH_PAGE_SIZE;
-  var end = Math.min(start + SEARCH_PAGE_SIZE, results.length);
-  var slice = results.slice(start, end);
-  return slice.map(function(r) {
-    return '<div class="search-result" onclick="openSearchResult(' + r.bookIdx + ',' + r.chIdx + ')">' +
-      '<span class="sr-book">' + r.bookName + '</span>' +
-      '<span class="sr-chapter">' + r.chName + '</span>' +
-      '<div class="sr-snippet">' + r.snippet + '</div>' +
-    '</div>';
-  }).join('');
-}
-
 function searchNextPage() {
   searchCurrentPage++;
   showSearchResultsPage();
@@ -2661,13 +2678,16 @@ function searchPrevPage() {
 
 var pendingSearchHighlight = null;
 var cameFromSearch = false;
+var savedScrollResults = 0; // 結果清單捲到哪裡，返回時要回到這裡
 
-function openSearchResult(bookIdx, chIdx, encodedQuery, occIdx, occTotal, encodedAnchor) {
+function openSearchResult(bookIdx, chIdx, encodedQuery, occIdx, encodedAnchor) {
+  savedScrollResults = window.scrollY || window.pageYOffset || 0;
+  history.scrollRestoration = 'manual'; // 返回時由 goBack 捲回清單原位，不讓瀏覽器自己捲（各家手機捲的時機不同，會蓋掉位置）
+  window.scrollTo(0, 0); // 不歸零的話，書頁會先停在清單的捲動位置，可能被當成「已讀到底」
   var query = encodedQuery ? decodeURIComponent(encodedQuery) : '';
   pendingSearchHighlight = query || null;
   window._pendingAnchor = encodedAnchor ? decodeURIComponent(encodedAnchor) : query;
   window._pendingOccIdx = occIdx || 0;
-  window._pendingOccTotal = occTotal || 1;
   cameFromSearch = true;
   currentBookIdx = bookIdx;
   var book = books[bookIdx];
@@ -2681,39 +2701,89 @@ function openSearchResult(bookIdx, chIdx, encodedQuery, occIdx, occTotal, encode
     document.getElementById('prevBtnTop').style.display = 'none';
     document.getElementById('nextBtnTop').style.display = 'none';
     showPage('reader');
+    updateUrl();
+    updateBookmarkBtn();
   } else {
     openChapter(chIdx);
   }
 }
 
-// 在閱讀器 DOM 中為每個詞加上 <mark class="search-highlight">
-function markTermsInReader(reader, terms) {
-  if (!terms || terms.length === 0) return;
-  var sorted = terms.slice().sort(function(a, b) { return b.length - a.length; });
-  var re = new RegExp(sorted.map(escapeRegExp).join('|'), 'g');
+// 閱讀器內文去掉空白後串成一條（與 search-index.json 同格式），並記住每個字在哪個文字節點的哪個位置
+function readerPlainText(reader) {
   var walker = document.createTreeWalker(reader, NodeFilter.SHOW_TEXT, null, false);
-  var node;
-  var nodesToReplace = [];
+  var node, text = '', nodes = [], offsets = [];
   while (node = walker.nextNode()) {
-    re.lastIndex = 0;
-    if (re.test(node.textContent)) nodesToReplace.push(node);
-  }
-  nodesToReplace.forEach(function(node) {
-    var text = node.textContent;
-    var parent = node.parentNode;
-    var frag = document.createDocumentFragment();
-    var pos = 0, m;
-    re.lastIndex = 0;
-    while ((m = re.exec(text)) !== null) {
-      if (m.index > pos) frag.appendChild(document.createTextNode(text.substring(pos, m.index)));
-      var mark = document.createElement('mark');
-      mark.textContent = m[0];
-      mark.className = 'search-highlight';
-      frag.appendChild(mark);
-      pos = m.index + m[0].length;
+    var raw = node.textContent;
+    for (var i = 0; i < raw.length; i++) {
+      if (/\s/.test(raw[i])) continue;
+      text += raw[i];
+      nodes.push(node);
+      offsets.push(i);
     }
-    if (pos < text.length) frag.appendChild(document.createTextNode(text.substring(pos)));
-    parent.replaceChild(frag, node);
+  }
+  return { text: text, nodes: nodes, offsets: offsets };
+}
+
+// 在閱讀器中標示每個詞，回傳去空白全文與每一處的 [起, 迄)
+// 比對時忽略空白與換行；一處跨越多個文字節點時會包成數個 <mark>，以 data-hit 記錄屬於第幾處
+function markTermsInReader(reader, terms) {
+  var plain = readerPlainText(reader);
+  var hits = [], m;
+  if (terms.length > 0) {
+    var re = termsRegExp(terms);
+    while ((m = re.exec(plain.text)) !== null) hits.push([m.index, m.index + m[0].length]);
+  }
+  // 由後往前包，前面的位置才不會跑掉
+  for (var h = hits.length - 1; h >= 0; h--) {
+    var end = hits[h][1] - 1;
+    while (end >= hits[h][0]) {
+      var node = plain.nodes[end], start = end;
+      while (start > hits[h][0] && plain.nodes[start - 1] === node) start--;
+      var part = node.splitText(plain.offsets[start]);
+      part.splitText(plain.offsets[end] - plain.offsets[start] + 1);
+      var mark = document.createElement('mark');
+      mark.className = 'search-highlight';
+      mark.setAttribute('data-hit', h);
+      part.parentNode.replaceChild(mark, part);
+      mark.appendChild(part);
+      end = start - 1;
+    }
+  }
+  return { text: plain.text, hits: hits };
+}
+
+function countSearchHits(reader) {
+  var marks = reader.querySelectorAll('mark.search-highlight');
+  return marks.length === 0 ? 0 : Number(marks[marks.length - 1].getAttribute('data-hit')) + 1;
+}
+
+// 把第 idx 處設為目前標示，更新計數，回傳該處第一個 <mark>
+function setCurrentHit(reader, idx) {
+  reader.querySelectorAll('.search-highlight-current').forEach(function(mark) {
+    mark.classList.remove('search-highlight-current');
+  });
+  var marks = reader.querySelectorAll('mark[data-hit="' + idx + '"]');
+  marks.forEach(function(mark) { mark.classList.add('search-highlight-current'); });
+  window._searchHighlightIdx = idx;
+  var counter = document.querySelector('.sh-counter');
+  if (counter) counter.textContent = (idx + 1) + '/' + countSearchHits(reader);
+  return marks[0];
+}
+
+// 捲到標示處。圖片還沒載完的頁面（如大圓滿法動作圖解），內文會被陸續出現的圖片往下推，
+// 所以每載好一張就重新對準一次，直到讀者自己動了畫面
+function scrollToHit(mark) {
+  mark.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  var loading = Array.from(document.querySelectorAll('.reader img')).filter(function(img) { return !img.complete; });
+  if (loading.length === 0) return;
+  var readerMoved = false;
+  ['touchstart', 'mousedown', 'wheel', 'keydown'].forEach(function(type) {
+    window.addEventListener(type, function() { readerMoved = true; }, { once: true, capture: true, passive: true });
+  });
+  loading.forEach(function(img) {
+    img.addEventListener('load', function() {
+      if (!readerMoved) mark.scrollIntoView({ block: 'center' });
+    });
   });
 }
 
@@ -2724,34 +2794,25 @@ function highlightAndScrollToSearch() {
   var reader = document.querySelector('.reader');
   if (!reader) return;
 
-  markTermsInReader(reader, parseSearchTerms(query));
+  var found = markTermsInReader(reader, parseSearchTerms(query));
 
   // Add floating search bar with navigation
-  var oldBar = document.querySelector('.search-bar-float');
-  if (oldBar) oldBar.remove();
-  var allMarks = reader.querySelectorAll('mark.search-highlight');
-  if (allMarks.length > 0) {
-    var occIdx = window._pendingOccIdx || 0;
-    var occTotal = window._pendingOccTotal || allMarks.length;
-    // 跳轉目標：錨點詞的第 occIdx 個出現位置（單詞搜尋時錨點=查詢字串，行為同以往）
-    var anchorTerm = window._pendingAnchor || query;
-    var anchorMarks = [];
-    for (var mi = 0; mi < allMarks.length; mi++) {
-      if (allMarks[mi].textContent === anchorTerm) anchorMarks.push(mi);
-    }
-    var startIdx = anchorMarks.length > 0
-      ? anchorMarks[Math.min(occIdx, anchorMarks.length - 1)]
-      : Math.min(occIdx, allMarks.length - 1);
+  if (found.hits.length > 0) {
+    window._articleQuery = query;
+    // 跳轉目標：錨點詞的第 occIdx 個出現位置（數法與 findAllMatches 相同），再找出涵蓋該位置的標示
+    var anchorRe = termsRegExp([window._pendingAnchor || query]);
+    var target = anchorRe.exec(found.text);
+    for (var n = window._pendingOccIdx || 0; n > 0 && target; n--) target = anchorRe.exec(found.text);
+    var startIdx = 0;
+    while (target && startIdx < found.hits.length - 1 && found.hits[startIdx][1] <= target.index) startIdx++;
     window._pendingOccIdx = 0;
-    window._pendingOccTotal = 1;
     window._pendingAnchor = null;
-    window._searchHighlightIdx = startIdx;
     var bar = document.createElement('div');
     bar.className = 'search-bar-float';
     var info = '<span style="margin-right:2px;">搜尋:</span><input class="capsule-search-input" type="text" value="' + query.replace(/"/g, '&quot;') + '" placeholder="搜尋...">';
     var nav = '<span style="display:flex;align-items:center;gap:4px;">';
     nav += '<button class="nav-btn" data-dir="prev" title="上一個">▲</button>';
-    nav += '<span class="sh-counter">' + (startIdx + 1) + '/' + allMarks.length + '</span>';
+    nav += '<span class="sh-counter">' + (startIdx + 1) + '/' + found.hits.length + '</span>';
     nav += '<button class="nav-btn" data-dir="next" title="下一個">▼</button>';
     nav += '<button class="toggle-btn" title="清除標註">清除標註</button>';
     nav += '</span>';
@@ -2773,35 +2834,32 @@ function highlightAndScrollToSearch() {
     });
     document.body.appendChild(bar);
     // Highlight the target match
-    allMarks[startIdx].classList.add('search-highlight-current');
-    setTimeout(function() {
-      allMarks[startIdx].scrollIntoView({ behavior: 'smooth', block: 'center' });
-    }, 100);
+    var targetMark = setCurrentHit(reader, startIdx);
+    setTimeout(function() { scrollToHit(targetMark); }, 100);
   }
 }
 
 function navigateSearchHighlight(dir) {
   var reader = document.querySelector('.reader');
   if (!reader) return;
-  var marks = reader.querySelectorAll('mark.search-highlight');
-  if (marks.length === 0) return;
+  // 搜尋列改了字就直接按 ▲▼：改找新的字
+  var typed = document.querySelector('.capsule-search-input').value.trim();
+  if (typed && typed !== window._articleQuery) { reSearchInArticle(typed); return; }
+  var total = countSearchHits(reader);
+  if (total === 0) return;
   var idx = window._searchHighlightIdx || 0;
-  if (idx < marks.length) marks[idx].classList.remove('search-highlight-current');
   if (dir === 'next') {
-    idx = (idx + 1) % marks.length;
+    idx = (idx + 1) % total;
   } else {
-    idx = (idx - 1 + marks.length) % marks.length;
+    idx = (idx - 1 + total) % total;
   }
-  window._searchHighlightIdx = idx;
-  marks[idx].classList.add('search-highlight-current');
-  marks[idx].scrollIntoView({ behavior: 'smooth', block: 'center' });
-  var counter = document.querySelector('.sh-counter');
-  if (counter) counter.textContent = (idx + 1) + '/' + marks.length;
+  scrollToHit(setCurrentHit(reader, idx));
 }
 
 function reSearchInArticle(query) {
   var reader = document.querySelector('.reader');
   if (!reader) return;
+  window._articleQuery = query;
   // Remove old highlights
   var oldMarks = reader.querySelectorAll('mark.search-highlight');
   oldMarks.forEach(function(mark) {
@@ -2810,14 +2868,11 @@ function reSearchInArticle(query) {
     parent.normalize();
   });
   // Re-highlight with new query（支援空格分隔多詞）
-  markTermsInReader(reader, parseSearchTerms(query));
+  var found = markTermsInReader(reader, parseSearchTerms(query));
   // Update capsule counter
-  var allMarks = reader.querySelectorAll('mark.search-highlight');
   var counter = document.querySelector('.sh-counter');
-  if (allMarks.length > 0) {
-    window._searchHighlightIdx = 0;
-    allMarks[0].classList.add('search-highlight-current');
-    if (counter) counter.textContent = '1/' + allMarks.length;
+  if (found.hits.length > 0) {
+    var firstMark = setCurrentHit(reader, 0);
     // Update nav buttons to use new total
     var bar = document.querySelector('.search-bar-float');
     if (bar) {
@@ -2825,9 +2880,7 @@ function reSearchInArticle(query) {
         btn.onclick = function() { navigateSearchHighlight(btn.dataset.dir); };
       });
     }
-    setTimeout(function() {
-      allMarks[0].scrollIntoView({ behavior: 'smooth', block: 'center' });
-    }, 100);
+    setTimeout(function() { scrollToHit(firstMark); }, 100);
   } else {
     if (counter) counter.textContent = '0/0';
   }
@@ -2847,9 +2900,7 @@ function toggleSearchHighlights(btn) {
       mark.style.backgroundColor = '';
       mark.style.color = '';
     });
-    if (window._searchHighlightIdx !== undefined && marks[window._searchHighlightIdx]) {
-      marks[window._searchHighlightIdx].classList.add('search-highlight-current');
-    }
+    setCurrentHit(reader, window._searchHighlightIdx || 0);
     btn.textContent = '清除標註';
   } else {
     // Hide highlights
@@ -2874,34 +2925,6 @@ function clearSearchHighlights() {
     parent.normalize();
   });
   window._searchHighlightIdx = 0;
-}
-
-async function getTextContent(filePath) {
-  if (textCache[filePath]) return textCache[filePath];
-
-  if (contentCache[filePath]) {
-    var text = htmlToText(contentCache[filePath]);
-    textCache[filePath] = text;
-    return text;
-  }
-
-  try {
-    var resp = await fetch(filePath);
-    var html = await resp.text();
-    var cleaned = extractContent(html, filePath);
-    contentCache[filePath] = cleaned;
-    var text = htmlToText(cleaned);
-    textCache[filePath] = text;
-    return text;
-  } catch(e) {
-    return '';
-  }
-}
-
-function htmlToText(html) {
-  var div = document.createElement('div');
-  div.innerHTML = html;
-  return (div.textContent || div.innerText || '').replace(/\s+/g, '');
 }
 
 // ============================================================

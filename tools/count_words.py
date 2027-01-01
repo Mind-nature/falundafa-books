@@ -5,8 +5,8 @@
 import json, re, html, os
 
 os.chdir(os.path.join(os.path.dirname(__file__), '..'))
-idx = json.load(open('search-index.json'))
-books = json.load(open('books_index.json'))
+idx = json.load(open('search-index.json', encoding='utf-8'))
+books = json.load(open('books_index.json', encoding='utf-8'))
 
 # 漢字區以轉義碼位書寫（字面字元會被編輯器 NFC 正規化而偏移範圍，如 U+F900 會變 U+8C48）
 COUNT_RE = re.compile(
