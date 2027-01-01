@@ -503,6 +503,8 @@
     background: white; font-size: 15px;
     cursor: pointer; color: #0a2e4a; font-weight: 500;
   }
+  /* 搜尋列浮在最底下時，頁尾多留一段空白，「上一頁／下一頁」才不會被它蓋住 */
+  #pageReader.has-search-bar { padding-bottom: 60px; }
   .page-nav button:disabled { opacity: 0.3; }
   .page-nav button:active:not(:disabled) { background: #e8f0fe; }
   .page-nav-top {
@@ -854,9 +856,9 @@ function clearAllProgress() {
 // 打開書籍
 // ============================================================
 function openBook(idx, skipUrlUpdate, targetChapter) {
-  cancelScrollSave();
-  savedScrollBooks = window.scrollY || window.pageYOffset || 0;
-  persistScroll();
+  savedScrollChapters[idx] = 0; // 目錄一律從頂部開始
+  saveScroll();
+  currentView = ''; // 換書途中：位置已經記好了，別再記到新書名下
   currentBookIdx = idx;
   const book = books[idx];
 
@@ -1091,9 +1093,7 @@ function openChapterSection(idx, anchor) {
 // 打開章節
 // ============================================================
 function openChapter(idx) {
-  cancelScrollSave();
-  savedScrollChapters[currentBookIdx] = window.scrollY || window.pageYOffset || 0;
-  persistScroll();
+  saveScroll();
   currentChapterIdx = idx;
   const book = books[currentBookIdx];
   const chapter = book.chapters[idx];
@@ -1200,6 +1200,12 @@ function restoreReaderScroll() {
   setTimeout(function() { window.scrollTo(0, pos); }, 0);
 }
 
+// 書頁的高度；頁尾替搜尋列多留的空白不算，「讀到底」和書籤的 % 才不會跟著變
+function readerHeight() {
+  var extra = parseFloat(getComputedStyle(document.getElementById('pageReader')).paddingBottom) || 0;
+  return document.documentElement.scrollHeight - extra;
+}
+
 // 短頁面（不需滾動）自動標記閱讀完成
 var _hongYinBooksShort = [15, 26, 39, 45, 46, 51];
 function checkShortPageComplete() {
@@ -1208,7 +1214,7 @@ function checkShortPageComplete() {
   if (!book) return;
   var readerPage = document.getElementById('pageReader');
   if (!readerPage || !readerPage.classList.contains('active')) return;
-  var docHeight = document.documentElement.scrollHeight;
+  var docHeight = readerHeight();
   if (docHeight >= window.innerHeight + 200) return; // 不是短頁面
   var readerContent = document.getElementById('readerContent');
   if (!readerContent || readerContent.innerHTML.trim().length < 10) return; // 內容尚未載入
@@ -1239,8 +1245,7 @@ function loadContent(filePath) {
   var seq = ++loadSeq;
   const reader = document.getElementById('readerContent');
   const iframe = document.getElementById('readerFrame');
-  var oldBar = document.querySelector('.search-bar-float');
-  if (oldBar) oldBar.remove(); // 換頁後，上一頁的搜尋列就不適用了
+  removeSearchBar(); // 換頁後，上一頁的搜尋列就不適用了
 
   if (isFileProtocol) {
     // file:// 模式：直接用 iframe 顯示（字型/黑暗模式不適用於 iframe 內容）
@@ -1261,6 +1266,7 @@ function loadContent(filePath) {
   pendingSearchHighlight = pendingBookmarkScroll = pendingAnchor = null;
 
   function show(content) {
+    if (bookmarkTarget) window.scrollTo(0, 0); // 書籤稍後才定位；先回頂部，才不會停在原本的捲動位置而被當成「已讀到底」
     reader.innerHTML = content;
     equalizeTableImageHeights();
     pendingSearchHighlight = searchTarget;
@@ -1305,37 +1311,41 @@ function equalizeTableImageHeights() {
     rows.forEach(function(row) {
       var imgs = row.querySelectorAll('td img');
       if (imgs.length < 2) return;
-      // 等所有圖片載入後再等化
+      // 圖片還沒載入時，先看網頁裡寫好的寬度
+      var widthOf = function(img) { return img.naturalWidth || parseInt(img.getAttribute('width'), 10) || 0; };
       var loaded = 0;
       var total = imgs.length;
       var doEqualize = function() {
         var table = row.closest('table');
-        var readerW = (document.querySelector('.reader') || document.body).offsetWidth - 32;
         // 計算所有圖片自然寬度總和
         var totalNatW = 0;
         var allValid = true;
         imgs.forEach(function(img) {
-          if (img.naturalWidth > 0) totalNatW += img.naturalWidth;
+          if (widthOf(img) > 0) totalNatW += widthOf(img);
           else allValid = false;
         });
         if (!allValid || totalNatW === 0) return;
-        // 表格寬度 = 圖片總寬度，但不超過容器寬度
-        var tableW = Math.min(totalNatW, readerW);
-        table.style.width = tableW + 'px';
-        table.style.tableLayout = 'auto';
+        // 表格最寬 = 圖片總寬度，螢幕較窄就跟著縮；用 fixed，圖片載入失敗時才不會把表格撐得比螢幕寬
+        table.style.width = '100%';
+        table.style.maxWidth = totalNatW + 'px';
+        table.style.tableLayout = 'fixed';
         table.style.margin = '0 auto';
-        // 按比例分配 td 寬度
+        // 按比例分配 td 寬度（四捨五入後可能加成 101%，所以不超過剩下的）
         var allRows = table.querySelectorAll('tr');
+        var left = 100;
         imgs.forEach(function(img, i) {
-          var pct = Math.round(img.naturalWidth / totalNatW * 100) + '%';
+          var pct = Math.min(left, Math.round(widthOf(img) / totalNatW * 100));
+          left -= pct;
           allRows.forEach(function(r) {
             var tds = r.querySelectorAll('td');
-            if (tds[i]) tds[i].style.width = pct;
+            if (tds[i]) tds[i].style.width = pct + '%';
           });
           img.style.maxWidth = '100%';
           img.style.height = 'auto';
         });
       };
+      // 先排好，圖片晚到才不會把下面的字推走；沒寫寬度的，還有不會先留圖片位置的舊手機，等載入後再排
+      if ('aspectRatio' in document.documentElement.style) doEqualize();
       imgs.forEach(function(img) {
         if (img.complete) {
           loaded++;
@@ -1422,15 +1432,9 @@ function extractContent(html, filePath) {
 }
 
 function prevChapter() {
-  cancelScrollSave();
-  savedScrollReader[currentBookIdx + '_' + currentChapterIdx] = window.scrollY || window.pageYOffset || 0;
-  persistScroll();
   if (currentChapterIdx > 0) openChapter(currentChapterIdx - 1);
 }
 function nextChapter() {
-  cancelScrollSave();
-  savedScrollReader[currentBookIdx + '_' + currentChapterIdx] = window.scrollY || window.pageYOffset || 0;
-  persistScroll();
   const book = books[currentBookIdx];
   if (currentChapterIdx < book.chapters.length - 1) openChapter(currentChapterIdx + 1);
 }
@@ -1439,9 +1443,6 @@ function goToPage(val) {
   var num = parseInt(val, 10);
   var book = books[currentBookIdx];
   if (!num || num < 1 || num > book.chapters.length) return;
-  cancelScrollSave();
-  savedScrollReader[currentBookIdx + '_' + currentChapterIdx] = window.scrollY || window.pageYOffset || 0;
-  persistScroll();
   openChapter(num - 1);
 }
 
@@ -1463,7 +1464,9 @@ try {
 } catch(e) {}
 
 function persistScroll() {
-  localStorage.setItem('ss_books', savedScrollBooks.toString());
+  // 首頁顯示的是搜尋結果時，重新整理後只剩書單，所以書單從頂部算起
+  var showingResults = document.getElementById('searchResults').style.display === 'block';
+  localStorage.setItem('ss_books', showingResults ? '0' : savedScrollBooks.toString());
   localStorage.setItem('ss_chapters', JSON.stringify(savedScrollChapters));
   localStorage.setItem('ss_reader', JSON.stringify(savedScrollReader));
 }
@@ -1471,6 +1474,29 @@ function persistScroll() {
 // 取消尚未觸發的 scroll throttle（避免轉頁時誤存）
 function cancelScrollSave() {
   if (_scrollSaveTimer) { clearTimeout(_scrollSaveTimer); _scrollSaveTimer = null; }
+}
+
+// 記住目前畫面捲到哪裡：書單、目錄、書頁各記各的
+function saveScroll() {
+  cancelScrollSave();
+  var y = window.scrollY || window.pageYOffset || 0;
+  if (currentView === 'books') {
+    savedScrollBooks = y;
+  } else if (currentView === 'chapters') {
+    savedScrollChapters[currentBookIdx] = y;
+  } else if (currentView === 'reader') {
+    // 書頁還沒載入時的位置不算數，存了會蓋掉上次讀到的位置
+    if (!document.querySelector('#readerContent > .loading')) savedScrollReader[currentBookIdx + '_' + currentChapterIdx] = y;
+  }
+  persistScroll();
+}
+
+// 返回時捲回原位；書頁的捲動動畫可能還沒停，會把清單帶走，下一個畫面再定位一次
+function returnTo(y) {
+  setTimeout(function() {
+    window.scrollTo(0, y);
+    requestAnimationFrame(function() { window.scrollTo(0, y); });
+  }, 0);
 }
 
 var handlingPopstate = false;
@@ -1488,6 +1514,7 @@ function showPage(view) {
   document.getElementById('noticeBtn').style.display = (view === 'books') ? '' : 'none';
   document.getElementById('fontControls').style.display = (view === 'books') ? 'none' : '';
   if (!handlingPopstate) {
+    history.scrollRestoration = 'manual'; // 返回時由 goBack 捲回原位，不讓瀏覽器自己捲（各家手機捲的時機不同，會蓋掉位置）
     history.pushState({ view: view }, '');
   }
   // 儲存導航狀態，重新整理時可恢復
@@ -1567,17 +1594,8 @@ var _scrollSaveTimer = null;
 window.addEventListener('scroll', function() {
   if (_scrollSaveTimer) return;
   _scrollSaveTimer = setTimeout(function() {
-    var y = window.scrollY || window.pageYOffset || 0;
-    if (currentView === 'books') {
-      savedScrollBooks = y;
-    } else if (currentView === 'chapters') {
-      savedScrollChapters[currentBookIdx] = y;
-    } else if (currentView === 'reader') {
-      savedScrollReader[currentBookIdx + '_' + currentChapterIdx] = y;
-    }
-    persistScroll();
+    saveScroll();
     saveNavState();
-    _scrollSaveTimer = null;
   }, 200);
 }, { passive: true });
 
@@ -1629,9 +1647,7 @@ function goBack() {
   clearSearchHighlights();
   updateBookmarkBtn();
   if (currentView === 'reader') {
-    // 記住閱讀器滾動位置
-    savedScrollReader[currentBookIdx + '_' + currentChapterIdx] = window.scrollY || window.pageYOffset || 0;
-    persistScroll();
+    saveScroll();
 
     // 從搜尋結果進入的，返回搜尋頁面
     if (cameFromSearch) {
@@ -1645,11 +1661,7 @@ function goBack() {
       document.getElementById('bookList').style.display = 'none';
       document.querySelector('#pageBooks > div:last-child').style.display = 'none';
       if (searchAllResults.length > 0) showSearchResultsPage();
-      setTimeout(function() {
-        window.scrollTo(0, savedScrollResults);
-        // 閱讀頁跳到搜尋位置的捲動動畫可能還沒停，會把清單帶走，下一個畫面再定位一次
-        requestAnimationFrame(function() { window.scrollTo(0, savedScrollResults); });
-      }, 0);
+      returnTo(savedScrollResults);
       return;
     }
 
@@ -1661,7 +1673,7 @@ function goBack() {
       clearUrlParams();
       showPage('books');
       renderBooks();
-      setTimeout(function() { window.scrollTo(0, savedScrollBooks); }, 0);
+      returnTo(savedScrollBooks);
     } else {
       // 洪吟系列：從閱讀器直接返回書籍列表
       var hongYinBooks = [15, 26, 39, 45, 46, 51];
@@ -1671,13 +1683,12 @@ function goBack() {
         clearUrlParams();
         showPage('books');
         renderBooks();
-        setTimeout(function() { window.scrollTo(0, savedScrollBooks); }, 0);
+        returnTo(savedScrollBooks);
       } else {
         document.getElementById('navTitle').textContent = book.name;
         showPage('chapters');
         updateUrl();
-        var _chScroll = savedScrollChapters[currentBookIdx] || 0;
-        setTimeout(function() { window.scrollTo(0, _chScroll); }, 0);
+        returnTo(savedScrollChapters[currentBookIdx] || 0);
       }
     }
   } else if (currentView === 'chapters') {
@@ -1687,7 +1698,7 @@ function goBack() {
     clearSearch();
     showPage('books');
     renderBooks();
-    setTimeout(function() { window.scrollTo(0, savedScrollBooks); }, 0);
+    returnTo(savedScrollBooks);
   }
 }
 
@@ -1790,9 +1801,9 @@ function getScrollSnippet() {
 
 // 目前捲動位置（相對於文件總高度的比例）
 function getScrollFrac() {
-  var total = document.documentElement.scrollHeight - window.innerHeight;
+  var total = readerHeight() - window.innerHeight;
   if (total <= 0) return 0;
-  return (window.scrollY || window.pageYOffset || 0) / total;
+  return Math.min(1, (window.scrollY || window.pageYOffset || 0) / total);
 }
 
 function toggleBookmarkCurrent() {
@@ -1913,7 +1924,7 @@ function jumpToBookmark(i) {
     && (book.type === 'single' || currentChapterIdx === bm.chIdx));
   if (sameChapter) {
     var frac = bm.scrollFrac || 0;
-    var total = document.documentElement.scrollHeight - window.innerHeight;
+    var total = readerHeight() - window.innerHeight;
     var pos = Math.round(frac * total);
     window.scrollTo({ top: pos, behavior: 'smooth' });
     if (frac > 0) showToast('已定位到書籤位置（' + Math.round(frac * 100) + '%）');
@@ -1937,8 +1948,8 @@ function jumpToBookmark(i) {
     return;
   }
 
-  // 其他多章節書：openBook 只顯示章節列表，需另外呼叫 openChapter
-  openBook(bm.bookIdx);
+  // 其他多章節書：openBook 只顯示章節列表，需另外呼叫 openChapter；已經在這本書裡就直接換篇，目錄才會留在原位
+  if (currentView === 'books' || currentBookIdx !== bm.bookIdx) openBook(bm.bookIdx);
   openChapter(bm.chIdx);
 }
 
@@ -2682,8 +2693,9 @@ var savedScrollResults = 0; // 結果清單捲到哪裡，返回時要回到這�
 
 function openSearchResult(bookIdx, chIdx, encodedQuery, occIdx, encodedAnchor) {
   savedScrollResults = window.scrollY || window.pageYOffset || 0;
-  history.scrollRestoration = 'manual'; // 返回時由 goBack 捲回清單原位，不讓瀏覽器自己捲（各家手機捲的時機不同，會蓋掉位置）
   window.scrollTo(0, 0); // 不歸零的話，書頁會先停在清單的捲動位置，可能被當成「已讀到底」
+  savedScrollChapters[bookIdx] = 0; // 不是從目錄點進來的，目錄從頂部開始
+  saveScroll(); // 清單的位置記在 savedScrollResults；書單則從頂部算起
   var query = encodedQuery ? decodeURIComponent(encodedQuery) : '';
   pendingSearchHighlight = query || null;
   window._pendingAnchor = encodedAnchor ? decodeURIComponent(encodedAnchor) : query;
@@ -2833,6 +2845,7 @@ function highlightAndScrollToSearch() {
       };
     });
     document.body.appendChild(bar);
+    document.getElementById('pageReader').classList.add('has-search-bar');
     // Highlight the target match
     var targetMark = setCurrentHit(reader, startIdx);
     setTimeout(function() { scrollToHit(targetMark); }, 100);
@@ -2913,11 +2926,17 @@ function toggleSearchHighlights(btn) {
   }
 }
 
+// 拿掉搜尋列，連同替它在頁尾多留的空白
+function removeSearchBar() {
+  var bar = document.querySelector('.search-bar-float');
+  if (bar) bar.remove();
+  document.getElementById('pageReader').classList.remove('has-search-bar');
+}
+
 function clearSearchHighlights() {
   var reader = document.querySelector('.reader');
   if (!reader) return;
-  var bar = document.querySelector('.search-bar-float');
-  if (bar) bar.remove();
+  removeSearchBar();
   var marks = reader.querySelectorAll('mark.search-highlight');
   marks.forEach(function(mark) {
     var parent = mark.parentNode;
@@ -3132,6 +3151,7 @@ function importFromGoogleDrive() {
       var chIdx = chMatch ? parseInt(chMatch[1], 10) - 1 : -1;
 
       // savedScrollReader 和 savedScrollChapters 已從 localStorage 恢復
+      var booksPos = savedScrollBooks, contentsPos = savedScrollChapters[bookIdx] || 0;
       openBook(bookIdx, chIdx >= 0, chIdx);
       // 非洪吟系列：額外呼叫 openChapter
       if (chIdx >= 0) {
@@ -3142,11 +3162,15 @@ function importFromGoogleDrive() {
         }
       } else {
         // 章節列表：恢復該書的滾動位置
-        var _chScroll = savedScrollChapters[bookIdx] || 0;
-        if (_chScroll) {
-          setTimeout(function() { window.scrollTo(0, _chScroll); }, 100);
+        if (contentsPos && currentView === 'chapters') {
+          setTimeout(function() { window.scrollTo(0, contentsPos); }, 100);
         }
       }
+      // 重新整理不是從書單、目錄點進來的，上面記到的位置不算，放回原來的，返回時才會在原位
+      savedScrollBooks = booksPos;
+      savedScrollChapters[bookIdx] = contentsPos;
+      persistScroll();
+      history.scrollRestoration = 'auto'; // 重新整理時仍讓瀏覽器幫忙回到原位（圖片頁要等圖片載入，頁面才夠長）
     }
   } else {
     restoreNavState();
@@ -3170,7 +3194,7 @@ function importFromGoogleDrive() {
     var readerPage = document.getElementById('pageReader');
     if (!readerPage || !readerPage.classList.contains('active')) return;
     // 頁面必須足夠長（內容已載入）且有實際滾動過，才檢測到底
-    var docHeight = document.documentElement.scrollHeight;
+    var docHeight = readerHeight();
     var isShortPage = docHeight < window.innerHeight + 200;
     if (isShortPage) return; // 短頁面由 checkShortPageComplete 處理
     if (window.scrollY < 100) return;
